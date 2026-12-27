@@ -1,0 +1,14 @@
+# Free local Azure emulator - https://github.com/floci-io/floci-az (MIT)
+# AKS is backed by real k3s, ACR by real registry:2. Not real Azure cloud.
+services:
+  floci-az:
+    image: floci/floci-az:latest
+    container_name: floci-az
+    ports:
+      - "4577:4577"
+      - "6443-6450:6443-6450"
+    environment:
+      FLOCI_AZ_TLS_ENABLED: "true"
+      FLOCI_AZ_DOCKER_ENDPOINT_MODE: "published"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
