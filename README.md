@@ -80,3 +80,26 @@ Prove an image came from your pipeline? SBOM use cases? Keyless signing vs store
 - [ ] Real AKS deploy + denial screenshot
 - [ ] ACR + Ratify/Azure Policy verification
 - [ ] Vulnerability SLA dashboard from Trivy + SBOM diffs
+
+## Real deployment, $0 - Floci Azure emulator (2026-12-27)
+Honest scope: this is NOT real Azure cloud. It is [floci-az](https://github.com/floci-io/floci-az) (MIT, free, no account) emulating Azure APIs on localhost:4577, backed by **real k3s Kubernetes** for AKS and **real registry:2** for ACR. The same Terraform/Helm/Kyverno code targets real AKS by changing endpoint/credentials (see `terraform/` vs `floci/terraform/`).
+
+**Proof - green workflow:** https://github.com/Subhasis0007/aks-secure-supply-chain/actions/runs/52144036476 (1m33s, evidence artifact `floci-evidence`)
+
+| Evidence | Real result |
+|---|---|
+| Kubernetes node | `aks-secure-supply-agentpool` Ready, v1.37.2+k3s1 |
+| Signed app pod | `secure-supply-chain-686d5dbf55-g7h6f` 1/1 Running |
+| Health | `{"status": "ok", "service": "aks-secure-supply-chain"}` |
+| Load test | 500 requests, 0 errors (0.00%), p50 2.6ms, **p95 4.3ms**, max 8.0ms |
+| Unsigned image | **DENIED by Kyverno**: `image attestors verification failed ... tag 'unsigned' was not found` |
+| Multi-cloud bonus | Floci AWS job green: S3 bucket + object, SQS queue created via AWS CLI |
+| Cost | $0 - GitHub Actions + local emulator, no Azure subscription |
+
+Note: Terraform apply against the emulator exited with an error in this run, so the workflow's documented ARM REST fallback created RG/ACR/AKS and fetched kubeconfig; logs/evidence show which path ran. Fixing Terraform-to-emulator parity is a roadmap item - not hidden.
+
+Run locally:
+```bash
+docker compose -f floci/docker-compose.yml up -d
+# then trigger .github/workflows/floci-azure-deploy.yml or follow its steps
+```
