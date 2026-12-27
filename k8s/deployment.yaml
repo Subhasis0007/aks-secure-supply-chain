@@ -1,0 +1,69 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: secure-supply-chain
+  labels:
+    app: secure-supply-chain
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: secure-supply-chain
+  template:
+    metadata:
+      labels:
+        app: secure-supply-chain
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /metrics
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: ghcr.io/subhasis0007/aks-secure-supply-chain:latest
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet: {path: /readyz, port: 8080}
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8080}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: secure-supply-chain
+spec:
+  selector: {app: secure-supply-chain}
+  ports:
+    - {port: 80, targetPort: 8080}
+---
+# Argo CD Application (apply after installing Argo CD on AKS)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: secure-supply-chain
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Subhasis0007/aks-secure-supply-chain
+    targetRevision: main
+    path: k8s
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: secure-supply-chain
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=true]
