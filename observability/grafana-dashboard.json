@@ -1,0 +1,11 @@
+{
+  "title": "AKS Secure Supply Chain - Admission Decisions",
+  "description": "Import into Grafana. Panels query the app /metrics endpoint via Prometheus. Alert idea: rate of DENIED decisions > 0 for 5m pages on-call (possible tampered image).",
+  "panels": [
+    {"title": "Admitted images", "type": "stat", "targets": [{"expr": "admission_decisions_total{decision=\"admitted\"}"}]},
+    {"title": "Denied images (security signal)", "type": "stat", "targets": [{"expr": "admission_decisions_total{decision=\"denied\"}"}]},
+    {"title": "Decision rate", "type": "timeseries", "targets": [{"expr": "rate(admission_decisions_total[5m])"}]}
+  ],
+  "schemaVersion": 39,
+  "version": 1
+}
