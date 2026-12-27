@@ -34,7 +34,7 @@ jobs:
           curl -f "http://127.0.0.1:8080/verify?image=$IMAGE:latest&signed=true"
           docker rm -f app
       - name: Trivy vulnerability scan
-        uses: aquasecurity/trivy-action@0.24.0
+        uses: aquasecurity/trivy-action@master
         with:
           image-ref: ${{ env.IMAGE }}:latest
           severity: HIGH,CRITICAL
