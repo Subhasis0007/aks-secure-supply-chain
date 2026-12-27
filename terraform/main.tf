@@ -2,18 +2,23 @@
 terraform {
   required_version = ">= 1.6"
   required_providers {
-    azurerm = { source = "hashicorp/azurerm", version = "~> 4.0" }
+    azurerm = {
+      source  = "hashicorp/azurerm"
+      version = "~> 4.0"
+    }
   }
 }
-provider "azurerm" { features {} }
-
-variable "location" { type = string, default = "centralindia" }
-
+provider "azurerm" {
+  features {}
+}
+variable "location" {
+  type    = string
+  default = "centralindia"
+}
 resource "azurerm_resource_group" "rg" {
   name     = "rg-secure-supply-chain-demo"
   location = var.location
 }
-
 resource "azurerm_container_registry" "acr" {
   name                = "acrsecuresupplydemo"
   resource_group_name = azurerm_resource_group.rg.name
@@ -21,7 +26,6 @@ resource "azurerm_container_registry" "acr" {
   sku                 = "Basic"
   admin_enabled       = false
 }
-
 resource "azurerm_kubernetes_cluster" "aks" {
   name                      = "aks-secure-supply-chain-demo"
   location                  = azurerm_resource_group.rg.location
@@ -35,16 +39,22 @@ resource "azurerm_kubernetes_cluster" "aks" {
     node_count = 1
     vm_size    = "Standard_B2s"
   }
-  identity { type = "SystemAssigned" }
+  identity {
+    type = "SystemAssigned"
+  }
 }
-
 resource "azurerm_role_assignment" "acr_pull" {
   principal_id                     = azurerm_kubernetes_cluster.aks.kubelet_identity[0].object_id
   role_definition_name             = "AcrPull"
   scope                            = azurerm_container_registry.acr.id
   skip_service_principal_aad_check = true
 }
-
-output "aks_name" { value = azurerm_kubernetes_cluster.aks.name }
-output "acr_login_server" { value = azurerm_container_registry.acr.login_server }
-output "oidc_issuer_url" { value = azurerm_kubernetes_cluster.aks.oidc_issuer_url }
+output "aks_name" {
+  value = azurerm_kubernetes_cluster.aks.name
+}
+output "acr_login_server" {
+  value = azurerm_container_registry.acr.login_server
+}
+output "oidc_issuer_url" {
+  value = azurerm_kubernetes_cluster.aks.oidc_issuer_url
+}
