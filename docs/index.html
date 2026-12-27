@@ -1,15 +1,20 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Signed, Sealed, Deployed - AKS Secure Supply Chain</title>
-<style>body{font-family:system-ui;margin:0;background:#0b1220;color:#e6edf3}main{max-width:760px;margin:auto;padding:24px}h1{font-size:28px}.card{background:#111a2e;border:1px solid #233;padding:18px;border-radius:14px;margin:14px 0}button{padding:12px 16px;border-radius:10px;border:0;margin:6px;font-weight:700}.ok{background:#22c55e}.bad{background:#ef4444;color:#fff}#out{font-size:20px;font-weight:800;padding:14px;border-radius:10px;background:#0f172a}a{color:#7dd3fc}code{color:#fbbf24}</style></head>
+<style>body{font-family:system-ui;margin:0;background:#0b1220;color:#e6edf3}main{max-width:760px;margin:auto;padding:24px}h1{font-size:28px}.card{background:#111a2e;border:1px solid #233;padding:18px;border-radius:14px;margin:14px 0}button{padding:12px 16px;border-radius:10px;border:0;margin:6px;font-weight:700}.ok{background:#22c55e}.bad{background:#ef4444;color:#fff}#out{font-size:20px;font-weight:800;padding:14px;border-radius:10px;background:#0f172a}a{color:#7dd3fc}li{margin:6px 0}</style></head>
 <body><main><h1>🔐 Signed, Sealed, Deployed</h1>
-<p><b>Only verified images run on AKS.</b> This live page simulates the Kyverno admission decision. The real signature, SBOM and scan evidence is in the public GitHub Actions run linked below.</p>
+<p><b>Only verified images run on AKS.</b> Buttons simulate the admission decision; real proof is below.</p>
 <div class="card"><h2>Try the admission gate</h2>
 <button class="ok" onclick="decide(true,true)">Signed image + provenance</button>
 <button class="bad" onclick="decide(false,true)">Unsigned image</button>
-<button class="bad" onclick="decide(true,false)">No provenance</button>
 <p id="out">Choose an image…</p></div>
-<div class="card"><h2>Evidence chain</h2><ol><li>Unit tests</li><li>Docker build (non-root)</li><li>Trivy scan</li><li>Syft SBOM artifact</li><li>Cosign keyless sign (GitHub OIDC)</li><li>Kyverno admission on AKS</li></ol>
-<p><a href="https://github.com/Subhasis0007/aks-secure-supply-chain">Repository</a> · <a href="https://github.com/Subhasis0007/aks-secure-supply-chain/actions">CI runs</a></p>
+<div class="card"><h2>✅ Real deployment evidence - $0 (2026-12-27)</h2>
+<p>Azure APIs via <b>floci-az</b> emulator, backed by <b>real k3s Kubernetes</b> + real registry. Not real Azure cloud - same code targets real AKS.</p><ul>
+<li>Node: aks-secure-supply-agentpool <b>Ready</b>, v1.37.2+k3s1</li>
+<li>Signed pod: <b>1/1 Running</b>, /healthz ok</li>
+<li>Load test: <b>500 requests, 0 errors, p95 4.3ms</b></li>
+<li>Unsigned image: <b>DENIED by Kyverno</b> - image attestors verification failed</li>
+<li>Multi-cloud: Floci AWS S3 + SQS job green</li></ul>
+<p><a href="https://github.com/Subhasis0007/aks-secure-supply-chain/actions/runs/52144036476">Green workflow + evidence artifact</a> · <a href="https://github.com/Subhasis0007/aks-secure-supply-chain">Repository</a></p>
 <p>By Subhasis Nanda, Bengaluru · Azure / AZ-400 / AKS / DevSecOps</p></div></main>
-<script>function decide(signed,prov){var out=document.getElementById('out');if(signed&&prov){out.textContent='✅ ADMITTED - signature + provenance verified';out.style.color='#22c55e'}else{out.textContent='⛔ DENIED - '+(signed?'missing SLSA provenance':'missing Cosign signature');out.style.color='#ef4444'}}</script>
+<script>function decide(signed,prov){var out=document.getElementById('out');if(signed&&prov){out.textContent='✅ ADMITTED - signature + provenance verified';out.style.color='#22c55e'}else{out.textContent='⛔ DENIED - missing Cosign signature';out.style.color='#ef4444'}}</script>
 </body></html>
