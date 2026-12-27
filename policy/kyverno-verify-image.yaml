@@ -1,0 +1,28 @@
+# Admission gate: only images signed by THIS repo's GitHub Actions workflow may run.
+# Install Kyverno on AKS, then: kubectl apply -f policy/kyverno-verify-image.yaml
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: verify-image-signature
+spec:
+  validationFailureAction: Enforce
+  background: false
+  webhookTimeoutSeconds: 30
+  rules:
+    - name: verify-cosign-signature
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces: [secure-supply-chain]
+      verifyImages:
+        - imageReferences:
+            - "ghcr.io/subhasis0007/aks-secure-supply-chain:*"
+          attestors:
+            - entries:
+                - keyless:
+                    subjectRegExp: "https://github.com/Subhasis0007/aks-secure-supply-chain/.github/workflows/ci.yml@refs/heads/main"
+                    issuer: "https://token.actions.githubusercontent.com"
+          mutateDigest: true
+          verifyDigest: true
+          required: true
