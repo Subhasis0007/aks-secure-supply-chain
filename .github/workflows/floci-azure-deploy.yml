@@ -1,0 +1,135 @@
+name: Floci Azure Deploy (free, real k3s)
+on:
+  push:
+    branches: [main]
+    paths: ["floci/**", "policy/**", "app/**", ".github/workflows/floci-azure-deploy.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  floci-azure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - name: Start floci-az (free local Azure emulator)
+        run: |
+          mkdir -p evidence
+          docker compose -f floci/docker-compose.yml up -d
+          for i in $(seq 1 30); do curl -sk https://localhost:4577/ && break || sleep 2; done
+          docker ps | tee evidence/docker-ps.txt
+      - name: Terraform RG + ACR + AKS against floci-az
+        id: tf
+        continue-on-error: true
+        working-directory: floci/terraform
+        run: |
+          terraform init -input=false
+          terraform apply -auto-approve -input=false 2>&1 | tee ../../evidence/terraform-apply.txt
+          terraform output -raw kube_config_raw > ../../kubeconfig 2>/dev/null || true
+          terraform output acr_login_server | tee ../../evidence/acr.txt || true
+      - name: Fallback ARM REST create + kubeconfig if Terraform path incomplete
+        run: |
+          if [ ! -s kubeconfig ]; then
+            echo "Terraform kubeconfig missing, using documented ARM REST endpoints" | tee evidence/fallback.txt
+            B=https://localhost:4577/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-secure-supply-chain
+            curl -sk -X PUT "$B?api-version=2021-04-01" -H 'Content-Type: application/json' -d '{"location":"eastus"}' | tee evidence/rg.json; echo
+            curl -sk -X PUT "$B/providers/Microsoft.ContainerRegistry/registries/acrsecuresupply?api-version=2023-07-01" -H 'Content-Type: application/json' -d '{"location":"eastus","sku":{"name":"Basic"},"properties":{"adminUserEnabled":true}}' | tee evidence/acr.json; echo
+            curl -sk -X PUT "$B/providers/Microsoft.ContainerService/managedClusters/aks-secure-supply?api-version=2024-02-01" -H 'Content-Type: application/json' -d '{"location":"eastus","identity":{"type":"SystemAssigned"},"properties":{"dnsPrefix":"aks-secure-supply","agentPoolProfiles":[{"name":"default","count":1,"vmSize":"Standard_B2s","osType":"Linux","mode":"System"}]}}' | tee evidence/aks.json; echo
+            for i in $(seq 1 40); do
+              curl -sk -X POST "$B/providers/Microsoft.ContainerService/managedClusters/aks-secure-supply/listClusterUserCredential?api-version=2024-02-01" -H 'Content-Type: application/json' -d '{}' -o cred.json
+              python3 -c "import json,base64,sys; d=json.load(open('cred.json')); v=d['kubeconfigs'][0]['value']; open('kubeconfig','wb').write(base64.b64decode(v))" && break || sleep 5
+            done
+          fi
+          ls -l kubeconfig && head -5 kubeconfig
+      - name: Verify real Kubernetes (k3s behind AKS API)
+        run: |
+          export KUBECONFIG=$PWD/kubeconfig
+          kubectl cluster-info | tee evidence/cluster-info.txt
+          kubectl get nodes -o wide | tee evidence/nodes.txt
+      - name: Build image and try push to emulated ACR
+        continue-on-error: true
+        run: |
+          docker build -t acrsecuresupply.localhost:4577/secure-supply-chain:latest .
+          docker push acrsecuresupply.localhost:4577/secure-supply-chain:latest 2>&1 | tee evidence/acr-push.txt
+      - name: Install Kyverno
+        run: |
+          export KUBECONFIG=$PWD/kubeconfig
+          kubectl create -f https://github.com/kyverno/kyverno/releases/download/v1.14.4/install.yaml
+          kubectl -n kyverno wait --for=condition=available deployment --all --timeout=300s
+          kubectl -n kyverno get pods | tee evidence/kyverno-pods.txt
+      - name: Apply admission policy (only signed images)
+        run: |
+          export KUBECONFIG=$PWD/kubeconfig
+          kubectl apply -f policy/kyverno-verify-image.yaml
+          kubectl get clusterpolicy | tee evidence/policy.txt
+          sleep 10
+      - name: Deploy signed app - expect ADMITTED
+        run: |
+          export KUBECONFIG=$PWD/kubeconfig
+          kubectl apply -f floci/k8s-app.yaml 2>&1 | tee evidence/signed-apply.txt
+          kubectl -n secure-supply-chain rollout status deployment/secure-supply-chain --timeout=300s
+          kubectl -n secure-supply-chain get pods -o wide | tee evidence/pods.txt
+      - name: Health check + load test (500 requests)
+        run: |
+          export KUBECONFIG=$PWD/kubeconfig
+          kubectl -n secure-supply-chain port-forward svc/secure-supply-chain 18080:80 > pf.log 2>&1 &
+          sleep 5
+          curl -sf http://127.0.0.1:18080/healthz | tee evidence/healthz.json; echo
+          python3 - <<'PY' | tee evidence/loadtest.txt
+          import time, urllib.request, statistics
+          times=[]; errors=0
+          for _ in range(500):
+              s=time.time()
+              try:
+                  urllib.request.urlopen('http://127.0.0.1:18080/healthz', timeout=5).read()
+              except Exception:
+                  errors+=1
+              times.append((time.time()-s)*1000)
+          times.sort()
+          print(f"requests=500 errors={errors} error_rate={errors/500:.2%} p50_ms={statistics.median(times):.1f} p95_ms={times[int(0.95*len(times))-1]:.1f} max_ms={times[-1]:.1f}")
+          PY
+          curl -sf http://127.0.0.1:18080/metrics | tee evidence/metrics.txt || true
+      - name: Deploy unsigned image - expect DENIED by Kyverno
+        run: |
+          export KUBECONFIG=$PWD/kubeconfig
+          set +e
+          kubectl -n secure-supply-chain run unsigned-test --image=ghcr.io/subhasis0007/aks-secure-supply-chain:unsigned --restart=Never 2>&1 | tee evidence/unsigned-denied.txt
+          CODE=${PIPESTATUS[0]}
+          echo "unsigned_exit_code=$CODE" | tee -a evidence/unsigned-denied.txt
+          kubectl -n secure-supply-chain get pods,events --sort-by=.lastTimestamp | tee evidence/events.txt
+          if [ "$CODE" -eq 0 ]; then echo "FAIL: unsigned image was admitted"; exit 1; fi
+          grep -qiE "denied|kyverno|verify|signature|policy" evidence/unsigned-denied.txt && echo "DENIED confirmed"
+      - name: Evidence summary
+        if: always()
+        run: |
+          {
+            echo "## Floci Azure deployment evidence ($0, real k3s + real registry)"
+            echo "- AKS API: floci-az localhost:4577, Kubernetes: real k3s"
+            cat evidence/nodes.txt 2>/dev/null; cat evidence/pods.txt 2>/dev/null
+            echo "- Health: $(cat evidence/healthz.json 2>/dev/null)"
+            echo "- Load: $(cat evidence/loadtest.txt 2>/dev/null)"
+            echo "- Unsigned: $(head -c 600 evidence/unsigned-denied.txt 2>/dev/null)"
+          } >> $GITHUB_STEP_SUMMARY
+          ls -R evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: floci-evidence
+          path: evidence/
+  floci-aws-bonus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start floci AWS emulator and test S3 + SQS
+        run: |
+          docker run -d --name floci -p 4566:4566 -v /var/run/docker.sock:/var/run/docker.sock floci/floci:latest
+          for i in $(seq 1 30); do curl -s http://localhost:4566/_localstack/health && break || sleep 2; done; echo
+          export AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=us-east-1
+          aws --endpoint-url http://localhost:4566 s3 mb s3://secure-supply-evidence
+          echo "signed-image-evidence" > evidence.txt
+          aws --endpoint-url http://localhost:4566 s3 cp evidence.txt s3://secure-supply-evidence/evidence.txt
+          aws --endpoint-url http://localhost:4566 s3 ls s3://secure-supply-evidence/
+          aws --endpoint-url http://localhost:4566 sqs create-queue --queue-name incident-events
+          aws --endpoint-url http://localhost:4566 sqs list-queues
